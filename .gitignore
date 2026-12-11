@@ -1,0 +1,4 @@
+# Build output: attach dist\ClaudeMulti.exe to a GitHub Release instead of committing it
+dist/
+scripts/config.json
+*.bak
