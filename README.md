@@ -72,6 +72,11 @@ ClaudeMulti.exe --profile Team --url "claude://..."     # hand a login link to "
 ClaudeMulti.exe --install | --uninstall
 ```
 
+## Use responsibly
+ClaudeMulti is meant for separate accounts you legitimately own or were given, for example a work (Team) account and a personal one. It does not change how any account works. Each one is signed in by you, in the official Claude app.
+
+Do **not** use it to get around usage limits with extra accounts, to share an account between people, or to return after an account was suspended. Follow Anthropic's [Consumer Terms](https://www.anthropic.com/legal/consumer-terms) and [Usage Policy](https://www.anthropic.com/legal/aup), and your organization's rules for work accounts. You are responsible for how you use your accounts.
+
 ## Known limits
 - Every window is titled "Claude" and they share one taskbar group.
 - Features that use machine-wide services (Cowork VM, the Chrome extension's native host) may only work well in one instance at a time.
