@@ -1,4 +1,4 @@
-// ClaudeMulti - run several independent Claude Desktop / Claude Code instances on one Windows PC.
+﻿// ClaudeMulti - run several independent Claude Desktop / Claude Code instances on one Windows PC.
 //
 // Each profile is a folder. Claude Desktop is started with --user-data-dir=<profile>,
 // Claude Code with CLAUDE_CONFIG_DIR=<profile>\claude-code, so every profile has its
@@ -72,6 +72,7 @@ namespace ClaudeMulti
                 if (a.Has("install")) { Installer.Install(true); return 0; }
 
                 var cfg = Config.Load();
+                if (a.Has("login-helper")) { if (!string.IsNullOrEmpty(cfg.Root)) LoginHelper.Run(cfg); return 0; }
                 string profile = a.Get("profile");
                 if (profile != null)
                 {
@@ -149,6 +150,7 @@ namespace ClaudeMulti
     class Config
     {
         public string Root = "";
+        public string ScanFolder = "";
         public bool AskedInstall;
 
         static string FilePath { get { return Path.Combine(App.DataDir, "config.ini"); } }
@@ -167,6 +169,7 @@ namespace ClaudeMulti
                         string k = line.Substring(0, i).Trim(), v = line.Substring(i + 1).Trim();
                         if (k == "root") c.Root = v;
                         else if (k == "askedInstall") c.AskedInstall = v == "1";
+                        else if (k == "scanFolder") c.ScanFolder = v;
                     }
                 }
             }
@@ -177,7 +180,7 @@ namespace ClaudeMulti
         public void Save()
         {
             Directory.CreateDirectory(App.DataDir);
-            File.WriteAllLines(FilePath, new[] { "root=" + Root, "askedInstall=" + (AskedInstall ? "1" : "0") });
+            File.WriteAllLines(FilePath, new[] { "root=" + Root, "scanFolder=" + ScanFolder, "askedInstall=" + (AskedInstall ? "1" : "0") });
         }
     }
 
@@ -287,9 +290,11 @@ namespace ClaudeMulti
             var exe = FindClaudeExe();
             Directory.CreateDirectory(profileDir);
             string args = "--user-data-dir=\"" + profileDir + "\"";
-            if (!string.IsNullOrEmpty(loginUrl)) args += " \"" + loginUrl + "\"";
+            // Same form Windows uses for claude:// links: "--" then the link.
+            if (!string.IsNullOrEmpty(loginUrl)) args += " -- \"" + loginUrl + "\"";
             var psi = new ProcessStartInfo(exe, args) { UseShellExecute = false, WorkingDirectory = Path.GetDirectoryName(exe) };
             Process.Start(psi);
+            if (string.IsNullOrEmpty(loginUrl)) LoginHelper.EnsureRunning();
         }
 
         // ---- Claude Code
@@ -316,7 +321,41 @@ namespace ClaudeMulti
             return null;
         }
 
-        public static string CodeConfigDir(string profileDir) { return Path.Combine(profileDir, "claude-code"); }
+        public const string DefaultConfig = "default";   // link value: use Claude Code's normal ~\.claude
+
+        static string LinkFile(string profileDir) { return Path.Combine(profileDir, "claude-code-link.txt"); }
+
+        /// The profile's Claude Code config folder: a linked existing one, "default", or <profile>\claude-code.
+        public static string CodeConfigDir(string profileDir)
+        {
+            try
+            {
+                var f = LinkFile(profileDir);
+                if (File.Exists(f))
+                {
+                    var v = File.ReadAllText(f).Trim();
+                    if (v.Length > 0) return v;
+                }
+            }
+            catch { }
+            return Path.Combine(profileDir, "claude-code");
+        }
+
+        public static bool IsLinked(string profileDir) { return File.Exists(LinkFile(profileDir)); }
+
+        public static void LinkCodeConfig(string profileDir, string configDir)
+        {
+            Directory.CreateDirectory(profileDir);
+            File.WriteAllText(LinkFile(profileDir), configDir);
+        }
+
+        /// Where the sessions ("projects") of a config live.
+        public static string ProjectsDir(string configDir)
+        {
+            if (configDir == DefaultConfig)
+                configDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude");
+            return Path.Combine(configDir, "projects");
+        }
 
         public static string LastCodeDir(string profileDir)
         {
@@ -335,6 +374,11 @@ namespace ClaudeMulti
 
         public static void StartCode(string profileDir, string name, string workDir)
         {
+            StartCode(profileDir, name, workDir, null);
+        }
+
+        public static void StartCode(string profileDir, string name, string workDir, string claudeArgs)
+        {
             var claude = FindClaudeCode();
             if (claude == null)
                 throw new Exception("Claude Code (the 'claude' command) is not installed.\n\nInstall it from https://claude.com/claude-code and try again.");
@@ -344,7 +388,9 @@ namespace ClaudeMulti
             workDir = Path.GetFullPath(workDir);
 
             var cfgDir = CodeConfigDir(profileDir);
-            Directory.CreateDirectory(cfgDir);
+            bool useDefault = cfgDir == DefaultConfig;
+            if (!useDefault) Directory.CreateDirectory(cfgDir);
+            Directory.CreateDirectory(profileDir);
             File.WriteAllText(Path.Combine(profileDir, "code-last-dir.txt"), workDir);
 
             // A small start script keeps the environment inside the new terminal, so
@@ -352,11 +398,13 @@ namespace ClaudeMulti
             var script = Path.Combine(profileDir, "claude-code-start.cmd");
             var sb = new StringBuilder();
             sb.AppendLine("@echo off");
-            sb.AppendLine("set \"CLAUDE_CONFIG_DIR=" + CmdEscape(cfgDir) + "\"");
+            // "default" means Claude Code's normal setup: the variable must be unset
+            // (its global .claude.json then lives in the home folder, not in ~\.claude).
+            sb.AppendLine(useDefault ? "set CLAUDE_CONFIG_DIR=" : "set \"CLAUDE_CONFIG_DIR=" + CmdEscape(cfgDir) + "\"");
             sb.AppendLine("title Claude Code - " + name);
             sb.AppendLine("cd /d \"" + CmdEscape(workDir) + "\"");
-            sb.AppendLine("echo Claude Code - profile " + name + "   (config: " + CmdEscape(cfgDir) + ")");
-            sb.AppendLine("call \"" + CmdEscape(claude) + "\"");
+            sb.AppendLine("echo Claude Code - profile " + name + "   (config: " + CmdEscape(useDefault ? "default ~\\.claude" : cfgDir) + ")");
+            sb.AppendLine("call \"" + CmdEscape(claude) + "\"" + (string.IsNullOrEmpty(claudeArgs) ? "" : " " + claudeArgs));
             File.WriteAllText(script, sb.ToString(), Encoding.Default);
 
             string wt = FindOnPath("wt.exe");
@@ -515,6 +563,538 @@ namespace ClaudeMulti
         }
     }
 
+    // ------------------------------------------------------------------ sign-in link routing
+    //
+    // Google sign-in opens the web browser, which returns with a claude:// link. Windows always
+    // gives that link to the Claude package, i.e. the main Claude, which ignores it because it did
+    // not start that sign-in. The profile that did start it never hears back.
+    //
+    // When Windows hands the link over it briefly starts "claude.exe -- claude://...". While a
+    // profile is waiting for a browser sign-in (seen in its log), this helper watches for that
+    // process, reads the link from its command line and forwards it to the waiting profile.
+    static class LoginHelper
+    {
+        const string MutexName = "Local\\ClaudeMulti.LoginHelper";
+        static readonly TimeSpan Window = TimeSpan.FromMinutes(30);   // Claude keeps the sign-in nonce 30 minutes
+        static readonly Regex AuthLine = new Regex(@"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)[^\r\n]*\[Auth\] Using system browser for:", RegexOptions.Multiline);
+        static readonly Regex LinkRx = new Regex("(claude://[^\"\\s]+)", RegexOptions.IgnoreCase);
+
+        public static void EnsureRunning()
+        {
+            try
+            {
+                using (var m = new Mutex(false, MutexName))
+                {
+                    bool got;
+                    try { got = m.WaitOne(0); } catch (AbandonedMutexException) { got = true; }
+                    if (!got) return;      // already running
+                    m.ReleaseMutex();
+                }
+                Process.Start(new ProcessStartInfo(Application.ExecutablePath, "--login-helper") { UseShellExecute = false });
+            }
+            catch { }
+        }
+
+        /// Time of the profile's latest browser sign-in start, from its log (MinValue if none).
+        public static DateTime PendingSince(string profileDir)
+        {
+            try
+            {
+                var log = Path.Combine(profileDir, "logs", "main.log");
+                if (!File.Exists(log)) return DateTime.MinValue;
+                using (var fs = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    long take = Math.Min(fs.Length, 512 * 1024);
+                    fs.Seek(-take, SeekOrigin.End);
+                    var buf = new byte[take];
+                    int n = fs.Read(buf, 0, (int)take);
+                    var text = Encoding.UTF8.GetString(buf, 0, n);
+                    var ms = AuthLine.Matches(text);
+                    if (ms.Count == 0) return DateTime.MinValue;
+                    DateTime t;
+                    if (DateTime.TryParseExact(ms[ms.Count - 1].Groups[1].Value, "yyyy-MM-dd HH:mm:ss",
+                            System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeLocal, out t))
+                        return t;
+                }
+            }
+            catch { }
+            return DateTime.MinValue;
+        }
+
+        public static void Run(Config cfg)
+        {
+            bool created;
+            var mutex = new Mutex(true, MutexName, out created);
+            if (!created) return;
+            var delivered = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+            HashSet<int> known = null;
+            var lastActive = DateTime.Now;
+            try
+            {
+                while (true)
+                {
+                    var running = Profiles.RunningDirs();
+                    var live = Profiles.List(cfg.Root).Select(n => Profiles.Dir(cfg.Root, n))
+                                       .Where(d => Profiles.IsRunning(running, d)).ToList();
+                    if (live.Count > 0) lastActive = DateTime.Now;
+                    else if (DateTime.Now - lastActive > TimeSpan.FromMinutes(2)) break;
+
+                    // Profiles waiting for a browser sign-in that we have not answered yet.
+                    var now = DateTime.Now;
+                    var pending = live.Select(d => new { Dir = d, Since = PendingSince(d) })
+                        .Where(p => p.Since != DateTime.MinValue && now - p.Since < Window &&
+                                    (!delivered.ContainsKey(p.Dir) || delivered[p.Dir] < p.Since))
+                        .OrderByDescending(p => p.Since).ToList();
+
+                    if (pending.Count == 0)
+                    {
+                        known = null;
+                        Thread.Sleep(2000);
+                        continue;
+                    }
+
+                    // The link-carrying claude.exe lives only a moment: poll for new processes
+                    // every 15 ms for ~2 s, then re-check which profiles are still waiting.
+                    if (known == null) known = new HashSet<int>(Process.GetProcessesByName("claude").Select(p => p.Id));
+                    string link = null;
+                    var until = DateTime.Now.AddSeconds(2);
+                    while (link == null && DateTime.Now < until)
+                    {
+                        foreach (var p in Process.GetProcessesByName("claude"))
+                        {
+                            if (!known.Add(p.Id)) continue;
+                            var cl = NativeProc.CommandLine(p.Id);
+                            if (cl == null || cl.Contains("--user-data-dir")) continue;   // ours / Claude's helpers
+                            var m = LinkRx.Match(cl);
+                            if (m.Success) { link = m.Groups[1].Value; break; }
+                        }
+                        if (link == null) Thread.Sleep(15);
+                    }
+                    if (link == null) continue;
+
+                    var p0 = pending[0];
+                    try
+                    {
+                        Launcher.StartDesktop(p0.Dir, link);
+                        delivered[p0.Dir] = DateTime.Now;
+                        Notify("Sign-in sent to profile '" + Path.GetFileName(p0.Dir) + "'.");
+                    }
+                    catch { }
+                }
+            }
+            finally
+            {
+                mutex.ReleaseMutex();
+            }
+        }
+
+        static void Notify(string text)
+        {
+            try
+            {
+                using (var ni = new NotifyIcon())
+                {
+                    ni.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                    ni.Text = App.Name;
+                    ni.Visible = true;
+                    ni.ShowBalloonTip(5000, App.Name, text, ToolTipIcon.Info);
+                    Thread.Sleep(6000);
+                    ni.Visible = false;
+                }
+            }
+            catch { }
+        }
+    }
+
+    /// Reads another process's command line (works for very short-lived processes, unlike WMI).
+    static class NativeProc
+    {
+        [System.Runtime.InteropServices.DllImport("ntdll.dll")]
+        static extern int NtQueryInformationProcess(IntPtr h, int cls, IntPtr buf, int len, out int ret);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern IntPtr OpenProcess(int access, bool inherit, int pid);
+        [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+        static extern bool CloseHandle(IntPtr h);
+
+        const int PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        const int ProcessCommandLineInformation = 60;
+
+        public static string CommandLine(int pid)
+        {
+            IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (h == IntPtr.Zero) return null;
+            IntPtr buf = System.Runtime.InteropServices.Marshal.AllocHGlobal(65536);
+            try
+            {
+                int ret;
+                if (NtQueryInformationProcess(h, ProcessCommandLineInformation, buf, 65536, out ret) != 0) return null;
+                int bytes = System.Runtime.InteropServices.Marshal.ReadInt16(buf);   // UNICODE_STRING.Length
+                IntPtr str = System.Runtime.InteropServices.Marshal.ReadIntPtr(buf, IntPtr.Size == 8 ? 8 : 4);
+                return System.Runtime.InteropServices.Marshal.PtrToStringUni(str, (bytes & 0xFFFF) / 2);
+            }
+            catch { return null; }
+            finally
+            {
+                System.Runtime.InteropServices.Marshal.FreeHGlobal(buf);
+                CloseHandle(h);
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ import existing Claude Code setups
+    class FoundConfig
+    {
+        public string Name, Dir, Source;
+        public int Sessions;
+        public DateTime Last;
+    }
+
+    class ProjectInfo
+    {
+        public string Cwd;
+        public int Sessions;
+        public DateTime Last;
+    }
+
+    static class Importer
+    {
+        static string Home { get { return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); } }
+
+        public static string Pretty(string dir)
+        {
+            if (dir == Launcher.DefaultConfig) return "~\\.claude (default)";
+            return dir.StartsWith(Home, StringComparison.OrdinalIgnoreCase) ? "~" + dir.Substring(Home.Length) : dir;
+        }
+
+        static string Sanitize(string s)
+        {
+            s = Regex.Replace(s ?? "", @"[^A-Za-z0-9 _\-]", "").Trim(' ', '-', '_');
+            return Profiles.IsValidName(s) ? s : null;
+        }
+
+        static string NameFromFile(string file)
+        {
+            var n = Path.GetFileNameWithoutExtension(file);
+            n = Regex.Replace(n, @"^claude[-_ ]?", "", RegexOptions.IgnoreCase);
+            return Sanitize(n);
+        }
+
+        static string NameFromDir(string dir)
+        {
+            if (dir == Launcher.DefaultConfig) return "main";
+            var n = Path.GetFileName(dir.TrimEnd('\\')).TrimStart('.');
+            n = Regex.Replace(n, @"^claude[-_ ]?", "", RegexOptions.IgnoreCase);
+            return Sanitize(n) ?? "main";
+        }
+
+        static string Expand(string v)
+        {
+            v = v.Trim().Trim('"', '\'');
+            v = Regex.Replace(v, @"\$env:(\w+)", "%$1%", RegexOptions.IgnoreCase);
+            v = Regex.Replace(v, @"^(\$HOME|~)(?=[\\/]|$)", "%USERPROFILE%");
+            v = Environment.ExpandEnvironmentVariables(v).Replace('/', '\\');
+            try { return Path.GetFullPath(v); } catch { return v; }
+        }
+
+        static readonly Regex[] Patterns =
+        {
+            new Regex(@"^\s*set\s+""?CLAUDE_CONFIG_DIR=([^""\r\n]+)""?", RegexOptions.IgnoreCase | RegexOptions.Multiline),           // .bat / .cmd
+            new Regex(@"\$env:CLAUDE_CONFIG_DIR\s*=\s*([""'][^""'\r\n]+[""'])", RegexOptions.IgnoreCase),                                // .ps1
+            new Regex(@"^\s*(?:export\s+)?CLAUDE_CONFIG_DIR=(""[^""\r\n]+""|'[^'\r\n]+'|\S+)", RegexOptions.Multiline),                   // .sh
+        };
+
+        /// Finds Claude Code configs: launcher scripts in scanFolder (top level only),
+        /// ~\.claude-* folders, and the default ~\.claude.
+        public static List<FoundConfig> Detect(string scanFolder)
+        {
+            var found = new List<FoundConfig>();
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            Action<string, string, string> add = (name, dir, source) =>
+            {
+                if (name == null || seen.Contains(dir)) return;
+                if (dir != Launcher.DefaultConfig && !Directory.Exists(dir)) return;
+                seen.Add(dir);
+                var st = Stats(Launcher.ProjectsDir(dir));
+                found.Add(new FoundConfig { Name = name, Dir = dir, Source = source, Sessions = st.Item1, Last = st.Item2 });
+            };
+
+            if (!string.IsNullOrEmpty(scanFolder) && Directory.Exists(scanFolder))
+            {
+                var exts = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".bat", ".cmd", ".ps1", ".sh" };
+                foreach (var f in Directory.GetFiles(scanFolder))
+                {
+                    try
+                    {
+                        if (!exts.Contains(Path.GetExtension(f)) || new FileInfo(f).Length > 65536) continue;
+                        var text = File.ReadAllText(f);
+                        foreach (var rx in Patterns)
+                        {
+                            var m = rx.Match(text);
+                            if (!m.Success) continue;
+                            var dir = Expand(m.Groups[1].Value);
+                            add(NameFromFile(f) ?? NameFromDir(dir), dir, Path.GetFileName(f));
+                            break;
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            try
+            {
+                foreach (var d in Directory.GetDirectories(Home, ".claude-*"))
+                {
+                    if (File.Exists(Path.Combine(d, ".claude.json")) || Directory.Exists(Path.Combine(d, "projects")))
+                        add(NameFromDir(d), d, "user folder");
+                }
+            }
+            catch { }
+
+            if (Directory.Exists(Path.Combine(Home, ".claude"))) add("main", Launcher.DefaultConfig, "normal Claude Code");
+            return found;
+        }
+
+        static Tuple<int, DateTime> Stats(string projectsDir)
+        {
+            int n = 0; var last = DateTime.MinValue;
+            try
+            {
+                if (Directory.Exists(projectsDir))
+                    foreach (var p in Directory.GetDirectories(projectsDir))
+                        foreach (var f in Directory.GetFiles(p, "*.jsonl"))
+                        {
+                            n++;
+                            var t = File.GetLastWriteTime(f);
+                            if (t > last) last = t;
+                        }
+            }
+            catch { }
+            return Tuple.Create(n, last);
+        }
+
+        static readonly Regex CwdRx = new Regex("\"cwd\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+
+        static string ReadCwd(string jsonl)
+        {
+            try
+            {
+                using (var fs = new FileStream(jsonl, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (var r = new StreamReader(fs))
+                {
+                    for (int i = 0; i < 60; i++)
+                    {
+                        var line = r.ReadLine();
+                        if (line == null) break;
+                        var m = CwdRx.Match(line);
+                        if (m.Success) return Regex.Unescape(m.Groups[1].Value);
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        /// Past Claude Code projects of a config, newest first.
+        public static List<ProjectInfo> Projects(string configDir)
+        {
+            var res = new List<ProjectInfo>();
+            var pd = Launcher.ProjectsDir(configDir);
+            if (!Directory.Exists(pd)) return res;
+            var byCwd = new Dictionary<string, ProjectInfo>(StringComparer.OrdinalIgnoreCase);
+            foreach (var p in Directory.GetDirectories(pd))
+            {
+                var files = new DirectoryInfo(p).GetFiles("*.jsonl").OrderByDescending(f => f.LastWriteTime).ToList();
+                if (files.Count == 0) continue;
+                string cwd = null;
+                foreach (var f in files.Take(5)) { cwd = ReadCwd(f.FullName); if (cwd != null) break; }
+                if (cwd == null) continue;
+                ProjectInfo pi;
+                if (!byCwd.TryGetValue(cwd, out pi)) { pi = new ProjectInfo { Cwd = cwd }; byCwd[cwd] = pi; res.Add(pi); }
+                pi.Sessions += files.Count;
+                if (files[0].LastWriteTime > pi.Last) pi.Last = files[0].LastWriteTime;
+            }
+            return res.OrderByDescending(x => x.Last).ToList();
+        }
+    }
+
+    class ImportForm : Form
+    {
+        readonly Config cfg;
+        readonly ListView list = new ListView();
+        readonly Label lblScan = new Label();
+        public int Imported;
+
+        public ImportForm(Config cfg)
+        {
+            this.cfg = cfg;
+            Text = "Import existing Claude Code setups";
+            Font = new Font("Segoe UI", 9.5f);
+            ClientSize = new Size(760, 420);
+            MinimumSize = new Size(600, 360);
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+
+            var intro = new Label
+            {
+                Text = "These Claude Code setups were found. Tick the ones to use as profiles. Nothing is copied: the profile links to the " +
+                       "existing folder, so your login and old chats stay, and your own .bat launchers keep working. Click a name to rename it.",
+                Location = new Point(12, 10), Size = new Size(736, 44), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            Controls.Add(intro);
+
+            lblScan.Location = new Point(12, 64); lblScan.Size = new Size(560, 22); lblScan.AutoEllipsis = true;
+            lblScan.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            Controls.Add(lblScan);
+            var bScan = new Button { Text = "Scan another folder...", Location = new Point(580, 60), Size = new Size(168, 28), Anchor = AnchorStyles.Top | AnchorStyles.Right };
+            Controls.Add(bScan);
+
+            list.View = View.Details; list.CheckBoxes = true; list.FullRowSelect = true; list.LabelEdit = true;
+            list.Location = new Point(12, 96); list.Size = new Size(736, 268);
+            list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            list.Columns.Add("Profile name", 140); list.Columns.Add("Claude Code folder", 250);
+            list.Columns.Add("Chats", 60); list.Columns.Add("Last used", 120); list.Columns.Add("Found in", 140);
+            Controls.Add(list);
+
+            var bOk = new Button { Text = "Import selected", Location = new Point(510, 376), Size = new Size(140, 32), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+            var bCancel = new Button { Text = "Cancel", Location = new Point(658, 376), Size = new Size(90, 32), Anchor = AnchorStyles.Bottom | AnchorStyles.Right, DialogResult = DialogResult.Cancel };
+            Controls.Add(bOk); Controls.Add(bCancel);
+            AcceptButton = bOk; CancelButton = bCancel;
+
+            bScan.Click += (s, e) =>
+            {
+                var p = MainForm.PickFolder("Folder with your Claude launcher scripts (.bat, .cmd, .ps1) that set CLAUDE_CONFIG_DIR.", cfg.ScanFolder);
+                if (p != null) { cfg.ScanFolder = p; cfg.Save(); Fill(); }
+            };
+            list.AfterLabelEdit += (s, e) =>
+            {
+                if (e.Label != null && !Profiles.IsValidName(e.Label.Trim()))
+                {
+                    e.CancelEdit = true;
+                    MessageBox.Show(this, "Letters, digits, space, - and _ only.", App.Name);
+                }
+            };
+            bOk.Click += (s, e) => DoImport();
+            Load += (s, e) => Fill();
+        }
+
+        void Fill()
+        {
+            if (string.IsNullOrEmpty(cfg.ScanFolder) || !Directory.Exists(cfg.ScanFolder))
+                cfg.ScanFolder = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
+            lblScan.Text = "Launcher scripts scanned in:  " + cfg.ScanFolder;
+            list.BeginUpdate(); list.Items.Clear();
+            foreach (var f in Importer.Detect(cfg.ScanFolder))
+            {
+                var it = new ListViewItem(f.Name) { Tag = f };
+                it.SubItems.Add(Importer.Pretty(f.Dir));
+                it.SubItems.Add(f.Sessions.ToString());
+                it.SubItems.Add(f.Last == DateTime.MinValue ? "-" : f.Last.ToString("yyyy-MM-dd HH:mm"));
+                it.SubItems.Add(f.Source);
+                bool already = Directory.Exists(Profiles.Dir(cfg.Root, f.Name)) &&
+                               string.Equals(Launcher.CodeConfigDir(Profiles.Dir(cfg.Root, f.Name)), f.Dir, StringComparison.OrdinalIgnoreCase);
+                it.Checked = f.Dir != Launcher.DefaultConfig && !already;
+                if (already) { it.ForeColor = Color.Gray; it.SubItems[4].Text = f.Source + " (already linked)"; }
+                list.Items.Add(it);
+            }
+            list.EndUpdate();
+        }
+
+        void DoImport()
+        {
+            var chosen = list.CheckedItems.Cast<ListViewItem>().ToList();
+            if (chosen.Count == 0) { MessageBox.Show(this, "Tick at least one setup.", App.Name); return; }
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var it in chosen)
+            {
+                var name = it.Text.Trim();
+                if (!Profiles.IsValidName(name)) { MessageBox.Show(this, "Invalid profile name: " + name, App.Name); return; }
+                if (!names.Add(name)) { MessageBox.Show(this, "Two rows use the name '" + name + "'. Rename one.", App.Name); return; }
+            }
+            foreach (var it in chosen)
+            {
+                var f = (FoundConfig)it.Tag;
+                var dir = Profiles.Dir(cfg.Root, it.Text.Trim());
+                var own = Path.Combine(dir, "claude-code");
+                if (Launcher.IsLinked(dir) || Directory.Exists(own))
+                {
+                    var r = MessageBox.Show(this, "Profile '" + it.Text.Trim() + "' already has a Claude Code setup (" + Importer.Pretty(Launcher.CodeConfigDir(dir)) +
+                        ").\n\nSwitch it to " + Importer.Pretty(f.Dir) + "? The old one is not deleted.", App.Name, MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    if (r != DialogResult.Yes) continue;
+                }
+                Launcher.LinkCodeConfig(dir, f.Dir);
+                Imported++;
+            }
+            DialogResult = DialogResult.OK;
+            Close();
+        }
+    }
+
+    class ResumeForm : Form
+    {
+        readonly ListView list = new ListView();
+        readonly string profileDir, name;
+
+        public ResumeForm(string profileDir, string name)
+        {
+            this.profileDir = profileDir; this.name = name;
+            Text = "Old Claude Code chats - " + name;
+            Font = new Font("Segoe UI", 9.5f);
+            ClientSize = new Size(760, 440);
+            MinimumSize = new Size(600, 360);
+            StartPosition = FormStartPosition.CenterParent;
+            ShowInTaskbar = false;
+
+            var cfgDir = Launcher.CodeConfigDir(profileDir);
+            var intro = new Label
+            {
+                Text = "Projects where profile '" + name + "' used Claude Code  (" + Importer.Pretty(cfgDir) + ").\n" +
+                       "Pick one: Claude Code opens in that folder and lets you choose an old chat to continue.",
+                Location = new Point(12, 10), Size = new Size(736, 40), Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right
+            };
+            Controls.Add(intro);
+
+            list.View = View.Details; list.FullRowSelect = true; list.MultiSelect = false; list.HideSelection = false;
+            list.Location = new Point(12, 56); list.Size = new Size(736, 328);
+            list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            list.Columns.Add("Project folder", 470); list.Columns.Add("Chats", 70); list.Columns.Add("Last used", 150);
+            Controls.Add(list);
+
+            var bResume = new Button { Text = "Pick a chat...", Location = new Point(346, 396), Size = new Size(130, 32), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+            var bCont = new Button { Text = "Continue last chat", Location = new Point(482, 396), Size = new Size(160, 32), Anchor = AnchorStyles.Bottom | AnchorStyles.Right };
+            var bClose = new Button { Text = "Close", Location = new Point(648, 396), Size = new Size(100, 32), Anchor = AnchorStyles.Bottom | AnchorStyles.Right, DialogResult = DialogResult.Cancel };
+            Controls.Add(bResume); Controls.Add(bCont); Controls.Add(bClose);
+            CancelButton = bClose;
+
+            bResume.Click += (s, e) => Open("--resume");
+            bCont.Click += (s, e) => Open("--continue");
+            list.DoubleClick += (s, e) => Open("--resume");
+
+            foreach (var p in Importer.Projects(cfgDir))
+            {
+                var it = new ListViewItem(p.Cwd) { Tag = p };
+                it.SubItems.Add(p.Sessions.ToString());
+                it.SubItems.Add(p.Last.ToString("yyyy-MM-dd HH:mm"));
+                if (!Directory.Exists(p.Cwd)) { it.ForeColor = Color.Gray; it.SubItems[0].Text = p.Cwd + "   (folder missing)"; }
+                list.Items.Add(it);
+            }
+            if (list.Items.Count > 0) list.Items[0].Selected = true;
+            else list.Items.Add(new ListViewItem("No Claude Code chats yet for this profile."));
+        }
+
+        void Open(string arg)
+        {
+            if (list.SelectedItems.Count == 0 || !(list.SelectedItems[0].Tag is ProjectInfo)) return;
+            var p = (ProjectInfo)list.SelectedItems[0].Tag;
+            try
+            {
+                if (!Directory.Exists(p.Cwd)) throw new Exception("This folder no longer exists:\n" + p.Cwd);
+                Launcher.StartCode(profileDir, name, p.Cwd, arg);
+                Close();
+            }
+            catch (Exception ex) { MessageBox.Show(this, ex.Message, App.Name, MessageBoxButtons.OK, MessageBoxIcon.Error); }
+        }
+    }
+
     // ------------------------------------------------------------------ UI
     class MainForm : Form
     {
@@ -570,8 +1150,8 @@ namespace ClaudeMulti
             this.cfg = cfg;
             Text = App.Name + " - Claude profiles";
             Font = new Font("Segoe UI", 9.5f);
-            ClientSize = new Size(800, 580);
-            MinimumSize = new Size(700, 560);
+            ClientSize = new Size(860, 650);
+            MinimumSize = new Size(760, 640);
             StartPosition = FormStartPosition.CenterScreen;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
@@ -597,7 +1177,7 @@ namespace ClaudeMulti
             list.View = View.Details; list.FullRowSelect = true; list.MultiSelect = false; list.HideSelection = false;
             list.Location = new Point(12, 118); list.Size = new Size(bx - 24, ClientSize.Height - 118 - 36);
             list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
-            list.Columns.Add("Profile", 170); list.Columns.Add("Desktop", 90); list.Columns.Add("Folder", 300);
+            list.Columns.Add("Profile", 150); list.Columns.Add("Desktop", 80); list.Columns.Add("Claude Code", 190); list.Columns.Add("Folder", 220);
             Controls.Add(list);
 
             int y = 118;
@@ -609,8 +1189,10 @@ namespace ClaudeMulti
             var bNew = add("New profile...");
             var bLaunch = add("Launch Claude");
             var bCode = add("Claude Code terminal...");
+            var bResume = add("Resume old chat...");
             var bAll = add("Launch all");
             y += 8;
+            var bImport = add("Import existing...");
             var bLnk = add("Desktop shortcut");
             var bCodeLnk = add("Terminal shortcut");
             var bLink = add("Paste login link...");
@@ -654,12 +1236,24 @@ namespace ClaudeMulti
                 Info("Shortcut created:\n" + Shortcuts.ForProfile(cfg.Root, n, true) + "\n\nIt opens Claude Code in the last folder you used with this profile.");
             });
             bLink.Click += (s, e) => Safe(PasteLink);
+            bImport.Click += (s, e) => Safe(() =>
+            {
+                using (var f = new ImportForm(cfg))
+                {
+                    if (f.ShowDialog(this) == DialogResult.OK) { Reload(); Info(f.Imported + " profile(s) linked to existing Claude Code setups.\n\nUse 'Resume old chat...' to open an old chat, or 'Launch Claude' to sign in to the desktop app for that profile."); }
+                }
+            });
+            bResume.Click += (s, e) => Safe(() =>
+            {
+                var n = Selected(); if (n == null) return;
+                using (var f = new ResumeForm(Dir(n), n)) f.ShowDialog(this);
+            });
             bOpen.Click += (s, e) => Safe(() => { var n = Selected(); if (n != null) Process.Start("explorer.exe", "\"" + Dir(n) + "\""); });
             bDel.Click += (s, e) => Safe(DeleteProfile);
 
             timer.Interval = 4000;
             timer.Tick += (s, e) => Scan();
-            Load += (s, e) => { Reload(); Scan(); timer.Start(); };
+            Load += (s, e) => { Reload(); Scan(); timer.Start(); LoginHelper.EnsureRunning(); };
         }
 
         string Dir(string n) { return Profiles.Dir(cfg.Root, n); }
@@ -692,6 +1286,7 @@ namespace ClaudeMulti
                 if (run) nRun++;
                 var it = new ListViewItem(n);
                 it.SubItems.Add(run ? "Running" : "-");
+                it.SubItems.Add(Launcher.IsLinked(Dir(n)) ? Importer.Pretty(Launcher.CodeConfigDir(Dir(n))) : "own");
                 it.SubItems.Add(Dir(n));
                 if (run) it.ForeColor = Color.ForestGreen;
                 list.Items.Add(it);
@@ -747,8 +1342,8 @@ namespace ClaudeMulti
         {
             var n = Selected(); if (n == null) return;
             var u = Microsoft.VisualBasic.Interaction.InputBox(
-                "If you signed in through your web browser, the browser sent the 'claude://' link to your main Claude " +
-                "instead of this profile.\n\nCopy that claude:// link from the browser and paste it here to send it to '" + n + "'.",
+                "Google sign-in links are normally sent to the right profile automatically.\n\n" +
+                "If one still went to your main Claude, copy the claude:// link from the browser page and paste it here to send it to '" + n + "'.",
                 "Send login link to profile", "");
             if (string.IsNullOrWhiteSpace(u)) return;
             u = u.Trim();
@@ -771,3 +1366,5 @@ namespace ClaudeMulti
         }
     }
 }
+
+

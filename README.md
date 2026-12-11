@@ -11,6 +11,8 @@
 
 <p align="center"><i>Unofficial community tool. Not affiliated with or endorsed by Anthropic.</i></p>
 
+<p align="center"><img src="assets/screenshot.png" width="720" alt="ClaudeMulti window with perso and team profiles"></p>
+
 ---
 
 ## Why
@@ -22,9 +24,11 @@ Claude Desktop runs one account at a time. If you have a work (Team) account and
 - **Claude Code (terminal)** per profile, with separate logins and settings, opened in Windows Terminal in the project folder you pick
 - **Desktop shortcuts** for each profile ("Claude - Team", "Claude Code - Perso")
 - Live **Running** status, **Launch all**, and **Delete** (moves the folder to the Recycle Bin)
-- **Paste login link**: sends a browser `claude://` sign-in link to the right profile
+- **Google sign-in that works**: the browser's `claude://` return link is caught and sent to the profile that asked for it, automatically
+- **Import existing Claude Code setups**: detects `~\.claude-*` folders and `.bat`/`.cmd`/`.ps1` launchers that set `CLAUDE_CONFIG_DIR`, and links them as profiles (nothing copied, old chats kept)
+- **Resume old chat**: lists a profile's past Claude Code projects and reopens them with `--resume` or `--continue`
 - Survives Claude updates: finds the Claude install again on every launch
-- **Single 120 KB exe** that installs itself for your user only, with no admin rights and no dependencies, and has a proper uninstaller
+- **Single ~140 KB exe** that installs itself for your user only, with no admin rights and no dependencies, and has a proper uninstaller
 
 ## Install
 1. Download `ClaudeMulti.exe` from [Releases](../../releases).
@@ -34,14 +38,29 @@ Claude Desktop runs one account at a time. If you have a work (Team) account and
 
 > Windows SmartScreen may warn that the app is from an unknown publisher, because the exe is not code-signed. Click **More info → Run anyway**, or build it yourself from source (below).
 
-## Sign-in tip
-Sign in **inside the Claude window**; email plus code works best. If you sign in through your web browser instead, the browser hands the `claude://` link to your *main* Claude. Copy that link from the browser, select the profile, and use **Paste login link…**.
+## Signing in (Google works too)
+Claude's Google sign-in goes through your web browser, which returns with a `claude://` link. Windows always gives that link to your *main* Claude, which ignores it, so the profile that asked for it would wait forever.
+
+ClaudeMulti fixes this automatically. While a profile is waiting for a browser sign-in, a small background helper watches for the moment Windows hands the link to Claude, reads it, and forwards it to the waiting profile. You see a "Sign-in sent to profile …" notification. Your main Claude may briefly show "That sign-in link can't be used"; ignore it.
+
+- The helper runs only while profiles are open, and it only watches during a sign-in.
+- **Continue with email** (a code typed in the app) never leaves the window, so it always works.
+- Fallback: copy the `claude://` link from the browser and use **Paste login link…**.
+
+## Already using several Claude Code accounts?
+If you already run Claude Code with launchers like this:
+```bat
+set CLAUDE_CONFIG_DIR=%USERPROFILE%\.claude-perso
+claude
+```
+click **Import existing…**. ClaudeMulti finds those setups (the `~\.claude-*` folders, plus the launcher scripts in a folder you pick), shows how many chats each has, and links them as profiles. Nothing is copied or moved: your logins, history and own scripts keep working exactly as before. Then **Resume old chat…** reopens any past project.
 
 ## How it works
 - **Claude Desktop** is an Electron app. Its single-instance lock and all its data are tied to its *user data folder*, and ClaudeMulti starts it with
   `claude.exe --user-data-dir="<profiles>\<name>"`.
 - **Claude Code** reads `CLAUDE_CONFIG_DIR`. ClaudeMulti opens a terminal with
-  `CLAUDE_CONFIG_DIR=<profiles>\<name>\claude-code`, so your normal `~\.claude` is never touched.
+  `CLAUDE_CONFIG_DIR=<profiles>\<name>\claude-code` (or the existing folder you imported), so your normal `~\.claude` is never touched.
+- **Google sign-in**: when Windows hands a `claude://` link to Claude, it briefly starts `claude.exe -- claude://…`. While a profile's log shows it is waiting for a browser sign-in, ClaudeMulti reads that command line and re-sends the link to the waiting profile with `--user-data-dir`. Claude checks a one-time code in the link, so only the profile that started the sign-in can use it.
 
 Nothing in Claude is patched or modified.
 
