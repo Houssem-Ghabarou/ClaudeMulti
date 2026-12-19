@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>ClaudeMulti</string>
+	<key>CFBundleDisplayName</key><string>ClaudeMulti</string>
+	<key>CFBundleExecutable</key><string>ClaudeMulti</string>
+	<key>CFBundleIdentifier</key><string>io.github.houssem-ghabarou.ClaudeMulti</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.0.0</string>
+	<key>CFBundleVersion</key><string>1.0.0</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>LSMinimumSystemVersion</key><string>13.0</string>
+	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSHumanReadableCopyright</key><string>MIT License. Not affiliated with Anthropic.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>ClaudeMulti sends sign-in links and "show window" requests to the right Claude profile.</string>
+	<!-- Declared so ClaudeMulti can take claude:// links while a profile waits for a Google
+	     sign-in. Claude stays the default handler; ClaudeMulti only borrows it during a sign-in. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>Claude sign-in link</string>
+			<key>CFBundleURLSchemes</key><array><string>claude</string></array>
+			<key>LSHandlerRank</key><string>None</string>
+		</dict>
+	</array>
+</dict>
+</plist>

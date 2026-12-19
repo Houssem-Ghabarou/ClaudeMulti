@@ -1,0 +1,3 @@
+# build output and locally compiled spike tool
+dist/
+spike/sendurl
