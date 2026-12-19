@@ -118,12 +118,51 @@ enum Profiles {
 
     static func dir(_ root: String, _ name: String) -> String { (root as NSString).appendingPathComponent(name) }
 
+    /// Hidden file that marks a folder as a ClaudeMulti profile.
+    static let marker = ".claudemulti-profile"
+    /// Files only a profile has: the marker, ClaudeMulti's own files, or Claude Desktop's data
+    /// ("Local State"). The others keep profiles made before the marker existed.
+    static let evidence = [marker, "claude-code", "claude-code-link.txt", "claude-code-start.command", "code-last-dir.txt", "Local State"]
+
+    static func isProfile(_ dir: String) -> Bool {
+        evidence.contains { FileManager.default.fileExists(atPath: (dir as NSString).appendingPathComponent($0)) }
+    }
+
+    /// Profiles in root. Other sub-folders (projects, notes...) are never listed, changed or deleted.
     static func list(_ root: String) -> [String] {
         guard !root.isEmpty, let items = try? FileManager.default.contentsOfDirectory(atPath: root) else { return [] }
         return items.filter { n in
             var isDir: ObjCBool = false
             return isValidName(n) && FileManager.default.fileExists(atPath: dir(root, n), isDirectory: &isDir) && isDir.boolValue
+                && isProfile(dir(root, n))
         }.sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+
+    /// Creates the profile folder (or adopts an empty one) and marks it. Refuses a folder that already
+    /// holds other things, so Claude data never lands in an unrelated folder.
+    static func ensure(_ dir: String) throws {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: dir) && !isProfile(dir) {
+            let visible = ((try? fm.contentsOfDirectory(atPath: dir)) ?? []).filter { !$0.hasPrefix(".") }
+            if !visible.isEmpty {
+                throw AppError("'\((dir as NSString).lastPathComponent)' is an existing folder, not a ClaudeMulti profile:\n\(dir)\n\nPick another name.")
+            }
+        }
+        try fm.createDirectory(atPath: dir, withIntermediateDirectories: true)
+        if !fm.fileExists(atPath: (dir as NSString).appendingPathComponent(marker)) {
+            try Data("ClaudeMulti profile folder\n".utf8).write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent(marker)))
+        }
+    }
+
+    static let defaultFolderName = "ClaudeProfiles"
+
+    /// The profiles folder to use when the user picks `picked`: the folder itself when it is empty or
+    /// already holds profiles, otherwise a ClaudeProfiles folder inside it, so profiles never mix with
+    /// other files.
+    static func rootFor(picked: String) -> String {
+        let visible = ((try? FileManager.default.contentsOfDirectory(atPath: picked)) ?? []).filter { !$0.hasPrefix(".") }
+        if visible.isEmpty || !list(picked).isEmpty { return picked }
+        return (picked as NSString).appendingPathComponent(defaultFolderName)
     }
 
     /// Comparable form of a folder path (macOS volumes are case-insensitive by default).
@@ -270,7 +309,7 @@ enum Launcher {
     /// Opens Claude Desktop for a profile. If it already runs, brings it forward (and hands it the link).
     static func startDesktop(profileDir: String, loginURL: String?) throws {
         let app = try claudeAppURL()
-        try FileManager.default.createDirectory(atPath: profileDir, withIntermediateDirectories: true)
+        try Profiles.ensure(profileDir)
         let key = Profiles.norm(profileDir)
 
         if let pid = ClaudeProcs.runningDirs()[key] {
@@ -322,7 +361,7 @@ enum Launcher {
     static func isLinked(_ profileDir: String) -> Bool { FileManager.default.fileExists(atPath: linkFile(profileDir)) }
 
     static func linkCodeConfig(_ profileDir: String, _ configDir: String) throws {
-        try FileManager.default.createDirectory(atPath: profileDir, withIntermediateDirectories: true)
+        try Profiles.ensure(profileDir)
         try configDir.write(toFile: linkFile(profileDir), atomically: true, encoding: .utf8)
     }
 
@@ -369,6 +408,7 @@ enum Launcher {
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: wd, isDirectory: &isDir), isDir.boolValue else { throw AppError("Folder not found: " + wd) }
 
+        try Profiles.ensure(profileDir)
         let cfgDir = codeConfigDir(profileDir)
         let useDefault = cfgDir == defaultConfig
         if !useDefault { try FileManager.default.createDirectory(atPath: cfgDir, withIntermediateDirectories: true) }
@@ -376,7 +416,6 @@ enum Launcher {
         if !useDefault && !isLinked(profileDir) {
             GlobalInstructions.sync(configDir: cfgDir, on: Config.load().shareInstructions)
         }
-        try FileManager.default.createDirectory(atPath: profileDir, withIntermediateDirectories: true)
         try wd.write(toFile: profileDir + "/code-last-dir.txt", atomically: true, encoding: .utf8)
 
         // A small start script keeps the environment inside the new terminal, so running

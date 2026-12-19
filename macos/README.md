@@ -14,7 +14,10 @@ side on one Mac. Same profiles idea and same features as the Windows app; the Wi
    account), so the first time macOS says it cannot check the app: click **Done**, open
    *System Settings › Privacy & Security*, scroll down to "ClaudeMulti was blocked" and click
    **Open Anyway**, then confirm. This is needed only once.
-3. Pick a folder for your profiles (default `~/ClaudeProfiles`), click **New profile…**, and sign in.
+3. Keep the default profiles folder `~/ClaudeProfiles` (or choose another; a folder that already holds
+   other files gets a `ClaudeProfiles` folder inside it), click **New profile…**, and sign in.
+   Only folders ClaudeMulti made are shown as profiles (they hold a hidden `.claudemulti-profile` file),
+   so other folders next to them are never listed, changed or deleted.
 
 Needs macOS 13 or later (Apple silicon or Intel) and Claude Desktop in `/Applications` or `~/Applications`.
 

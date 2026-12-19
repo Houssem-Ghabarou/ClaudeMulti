@@ -318,20 +318,27 @@ final class Model: ObservableObject {
 
     func scanSoon() { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.scan() } }
 
-    /// Asks for the profiles folder the first time. false: the user gave up.
+    /// Asks for the profiles folder the first time. ~/ClaudeProfiles is one click; another folder that
+    /// already holds other things gets a ClaudeProfiles folder inside it (Profiles.rootFor).
     func firstRunIfNeeded() {
         guard cfg.root.isEmpty, !didFirstRun else { return }
         didFirstRun = true
-        UI.info("Welcome to \(AppInfo.name).\n\nPick a folder to hold your Claude profiles. Each profile (for example Team, Perso) gets its own sub-folder and runs as its own Claude, with its own account.")
-        let def = AppInfo.home + "/ClaudeProfiles"
-        var p = UI.pickFolder("Choose the folder where Claude profiles will be stored (one sub-folder per profile).", start: AppInfo.home)
-        if p == nil {
-            guard UI.confirm("Use \(Importer.pretty(def))?") else { NSApp.terminate(nil); return }
-            p = def
+        let def = (AppInfo.home as NSString).appendingPathComponent(Profiles.defaultFolderName)
+        var root = def
+        if !UI.confirm("Welcome to \(AppInfo.name).\n\nYour Claude profiles (for example Team, Perso) will be kept in \(Importer.pretty(def)), one sub-folder per profile. Each runs as its own Claude, with its own account.",
+                       yes: "Use \(Importer.pretty(def))", no: "Choose another folder…"),
+           let p = UI.pickFolder("Choose where to keep your Claude profiles. If the folder already holds other files, a \(Profiles.defaultFolderName) folder is made inside it.", start: AppInfo.home) {
+            root = Profiles.rootFor(picked: p)
         }
-        try? FileManager.default.createDirectory(atPath: p!, withIntermediateDirectories: true)
-        cfg.root = p!
+        useRoot(root)
+    }
+
+    /// Switches to a profiles folder, creating it if needed.
+    func useRoot(_ root: String) {
+        try? FileManager.default.createDirectory(atPath: root, withIntermediateDirectories: true)
+        cfg.root = root
         cfg.save()
+        selection = nil
         reload()
     }
 
@@ -344,9 +351,11 @@ final class Model: ObservableObject {
     // ---- actions
 
     func changeFolder() {
-        if let p = UI.pickFolder("Choose the folder where Claude profiles are stored.", start: cfg.root) {
-            cfg.root = p; cfg.save(); selection = nil; reload(); scan()
-        }
+        guard let p = UI.pickFolder("Choose the folder where Claude profiles are stored. If it already holds other files, a \(Profiles.defaultFolderName) folder is made inside it.", start: cfg.root) else { return }
+        let root = Profiles.rootFor(picked: p)
+        if root != p { UI.info("That folder holds other files, so profiles go in a folder of their own:\n\(Importer.pretty(root))") }
+        useRoot(root)
+        scan()
     }
 
     func newProfile() {
@@ -354,8 +363,8 @@ final class Model: ObservableObject {
         UI.safe {
             if !Profiles.isValidName(name) { throw AppError("Invalid name: '\(name)'") }
             let d = dir(name)
-            if FileManager.default.fileExists(atPath: d) { throw AppError("Profile '\(name)' already exists.") }
-            try FileManager.default.createDirectory(atPath: d, withIntermediateDirectories: true)
+            if Profiles.isProfile(d) { throw AppError("Profile '\(name)' already exists.") }
+            try Profiles.ensure(d)
             reload()
             selection = name
             if UI.confirm("Profile '\(name)' created.\n\nOpen Claude for it now and sign in with the account you want for this profile?") {
@@ -433,6 +442,7 @@ final class Model: ObservableObject {
         guard let n = selected() else { return }
         let d = dir(n)
         UI.safe {
+            guard Profiles.isProfile(d) else { throw AppError("'\(n)' is not a ClaudeMulti profile folder, so it is not deleted.") }
             if ClaudeProcs.runningDirs()[Profiles.norm(d)] != nil { throw AppError("Quit the '\(n)' Claude window first.") }
             let login = Launcher.ownKeychainLogin(d)       // its Claude Code sign-in, if any
             let a = NSAlert()

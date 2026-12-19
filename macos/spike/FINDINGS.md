@@ -205,6 +205,15 @@ Measured with a small test app: a dialog from `.onAppear` is suppressed; from `.
 `DispatchQueue.main.async`, a Button action or a Toggle binding it opens normally. Always test a release
 with no `~/Library/Application Support/ClaudeMulti` folder.
 
+Profiles folder: listing every sub-folder as a profile (as the Windows version does) breaks when the
+user picks a folder that holds other things, such as a projects folder. Its sub-folders showed up as
+profiles, got a `profile-color.txt` written into them, and *Delete profile…* would have trashed them. On
+macOS a profile is now a folder holding the hidden marker `.claudemulti-profile` (written by New
+profile, Import, Launch and the CLI), or, for profiles made before the marker existed, `claude-code`,
+`claude-code-link.txt`, `claude-code-start.command`, `code-last-dir.txt` or Claude's `Local State`.
+A folder with other files is never turned into a profile. First start offers `~/ClaudeProfiles` in one
+click; a chosen folder that is not empty and holds no profiles gets a `ClaudeProfiles` folder inside it.
+
 Desktop shortcuts are AppleScript applets. One built the old way (icon pasted on top of the signed
 applet) stalled at launch behind a system dialog; the cause was not confirmed. They are now built so
 they stay validly signed: the icon goes inside (`applet.icns`, asset catalog removed), `LSUIElement`

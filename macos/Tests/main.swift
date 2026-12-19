@@ -41,12 +41,43 @@ enum Tests {
         check(c2.root == c.root && c2.scanFolder == c.scanFolder && c2.routeLinks == false, "save + load round trip")
 
         print("profiles list")
-        for n in ["Team", "perso", "Client A", ".hidden", "-dash", "x"] { try? fm.createDirectory(atPath: c.root + "/" + n, withIntermediateDirectories: true) }
+        for n in ["Team", "perso", "Client A", ".hidden", "-dash", "x"] { try? Profiles.ensure(c.root + "/" + n) }
         fm.createFile(atPath: c.root + "/file.txt", contents: Data())
         check(Profiles.list(c.root) == ["Client A", "perso", "Team", "x"], "lists folders with valid names only: \(Profiles.list(c.root))")
+        check(fm.fileExists(atPath: c.root + "/Team/" + Profiles.marker), "a new profile gets the marker file")
+
+        print("only real profiles are listed")
+        for n in ["my-project", "notes", "Empty"] { try? fm.createDirectory(atPath: c.root + "/" + n, withIntermediateDirectories: true) }
+        fm.createFile(atPath: c.root + "/my-project/README.md", contents: Data("hi".utf8))
+        fm.createFile(atPath: c.root + "/notes/todo.md", contents: Data("hi".utf8))
+        check(!Profiles.list(c.root).contains("my-project") && !Profiles.list(c.root).contains("notes"), "other folders are not profiles: \(Profiles.list(c.root))")
+        check(!Profiles.list(c.root).contains("Empty"), "an empty folder is not a profile until used")
+        for (n, f) in [("OldDesktop", "Local State"), ("OldCode", "claude-code-link.txt")] {
+            try? fm.createDirectory(atPath: c.root + "/" + n, withIntermediateDirectories: true)
+            fm.createFile(atPath: c.root + "/" + n + "/" + f, contents: Data())
+        }
+        try? fm.createDirectory(atPath: c.root + "/OldOwn/claude-code", withIntermediateDirectories: true)
+        check(["OldDesktop", "OldCode", "OldOwn"].allSatisfy { Profiles.list(c.root).contains($0) }, "profiles made before the marker are still listed")
+        var refused = false
+        do { try Profiles.ensure(c.root + "/notes") } catch { refused = true }
+        check(refused && !fm.fileExists(atPath: c.root + "/notes/" + Profiles.marker), "a folder with other files is never turned into a profile")
+        check((try? Profiles.ensure(c.root + "/Empty")) != nil && Profiles.isProfile(c.root + "/Empty"), "an empty folder can become a profile")
+        var launchRefused = false
+        do { try Launcher.linkCodeConfig(c.root + "/my-project", home + "/.claude-x") } catch { launchRefused = true }
+        check(launchRefused && !fm.fileExists(atPath: c.root + "/my-project/claude-code-link.txt"), "import does not write into a non-profile folder")
+
+        print("choosing the profiles folder")
+        let pick = home + "/Picked"
+        try? fm.createDirectory(atPath: pick, withIntermediateDirectories: true)
+        fm.createFile(atPath: pick + "/.DS_Store", contents: Data())
+        check(Profiles.rootFor(picked: pick) == pick, "empty folder (hidden files ignored) is used as it is")
+        try? fm.createDirectory(atPath: pick + "/repo", withIntermediateDirectories: true)
+        check(Profiles.rootFor(picked: pick) == pick + "/ClaudeProfiles", "folder with other things gets a ClaudeProfiles folder inside")
+        check(Profiles.rootFor(picked: c.root) == c.root, "folder that already holds profiles is used as it is")
 
         print("profile colours")
         ProfileStyle.assignMissing(root: c.root)
+        check(!fm.fileExists(atPath: c.root + "/notes/profile-color.txt") && !fm.fileExists(atPath: c.root + "/my-project/profile-color.txt"), "colours are never written into other folders")
         let colors = Profiles.list(c.root).map { ProfileStyle.colorIndex(Profiles.dir(c.root, $0)) }
         check(Set(colors).count == colors.count, "every profile gets its own colour: \(colors)")
         try? ProfileStyle.setColorIndex(c.root + "/Team", 7)
