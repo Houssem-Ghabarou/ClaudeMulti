@@ -573,7 +573,9 @@ struct ContentView: View {
         .onAppear {
             WindowOpener.open = { openWindow(id: "main") }
             WindowOpener.model = m
-            m.firstRunIfNeeded(); m.reload(); m.scan()
+            // Next run-loop turn: AppKit refuses NSAlert.runModal inside SwiftUI's view update
+            // (it returns at once, which read as "No" and quit the app on first launch).
+            DispatchQueue.main.async { m.firstRunIfNeeded(); m.reload(); m.scan() }
         }
         .onReceive(timer) { _ in m.scan() }
         .sheet(item: $m.sheet) { s in

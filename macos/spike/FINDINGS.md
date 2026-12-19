@@ -197,6 +197,14 @@ must click *Open Anyway* once (README › Install). Notarization (Apple Develope
 that step. The release binary contains none of the test hooks (`CLAUDEMULTI_DEV` only in `test.sh` /
 `build.sh --dev`).
 
+First launch on a clean Mac (no `config.ini`): AppKit skips `NSAlert.runModal` / `NSOpenPanel.runModal`
+when called inside SwiftUI's view update, such as `.onAppear` (log: "Suppressing invocation of
+-[NSAlert runModal] ... inside a transaction"). The call returns at once, so the welcome questions read
+as "No" and the app quit without a window. The first-run questions now run on the next main-queue turn.
+Measured with a small test app: a dialog from `.onAppear` is suppressed; from `.onAppear` +
+`DispatchQueue.main.async`, a Button action or a Toggle binding it opens normally. Always test a release
+with no `~/Library/Application Support/ClaudeMulti` folder.
+
 Desktop shortcuts are AppleScript applets. One built the old way (icon pasted on top of the signed
 applet) stalled at launch behind a system dialog; the cause was not confirmed. They are now built so
 they stay validly signed: the icon goes inside (`applet.icns`, asset catalog removed), `LSUIElement`
