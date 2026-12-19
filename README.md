@@ -5,7 +5,7 @@
 <h1 align="center">ClaudeMulti</h1>
 
 <p align="center">
-  Run several <b>Claude Desktop</b> and <b>Claude Code</b> accounts side by side on one Windows PC.<br>
+  Run several <b>Claude Desktop</b> and <b>Claude Code</b> accounts side by side on one Windows PC or Mac.<br>
   Team, Perso, Client A, Client B… each in its own window, each signed in to its own account.
 </p>
 
@@ -30,8 +30,16 @@ Claude Desktop runs one account at a time. If you have a work (Team) account and
 - Survives Claude updates: finds the Claude install again on every launch
 - **Single ~140 KB exe** that installs itself for your user only, with no admin rights and no dependencies, and has a proper uninstaller
 
-## Install
-1. Download `ClaudeMulti.exe` from [Releases](../../releases).
+## Download
+| Platform | Download | |
+|---|---|---|
+| **Windows** | [ClaudeMulti.exe](https://github.com/Houssem-Ghabarou/ClaudeMulti/releases/latest/download/ClaudeMulti.exe) | single exe, installs for your user |
+| **macOS 13+** (Apple silicon and Intel) | [ClaudeMulti-macOS.dmg](https://github.com/Houssem-Ghabarou/ClaudeMulti/releases/latest/download/ClaudeMulti-macOS.dmg) | open it and drag ClaudeMulti to Applications ([Mac guide](macos/README.md)) |
+
+All versions and checksums (`SHA256SUMS.txt`, `SHA256SUMS-macOS.txt`) are on the [Releases](https://github.com/Houssem-Ghabarou/ClaudeMulti/releases) page.
+
+## Install (Windows)
+1. Download `ClaudeMulti.exe` (above).
 2. Run it and choose **Yes** to install. This adds a Desktop and Start menu shortcut, plus an entry under *Settings → Apps* for uninstalling.
    Choose **No** to run it as a portable app instead.
 3. Pick a folder for your profiles, click **New profile…**, and sign in.
@@ -81,7 +89,13 @@ Do **not** use it to get around usage limits with extra accounts, to share an ac
 - Every window is titled "Claude" and they share one taskbar group.
 - Features that use machine-wide services (Cowork VM, the Chrome extension's native host) may only work well in one instance at a time.
 - Each profile has its own `claude_desktop_config.json`, so set up MCP servers in each profile.
-- Windows only (MSIX and older installs of Claude Desktop).
+- On Windows, works with MSIX and older installs of Claude Desktop. The Mac version has its own notes in [macos/README.md](macos/README.md#known-limits).
+
+## macOS
+A native Mac app with the same features (plus profile colours and a menu-bar item) lives in
+[`macos/`](macos/): install, features and how it works are in [macos/README.md](macos/README.md).
+It is separate code (Swift), so nothing in the Windows app changes. GitHub Actions builds the Mac
+DMG and attaches it to every published release ([`.github/workflows/macos.yml`](.github/workflows/macos.yml)).
 
 ## Build from source
 Needs only Windows; the C# compiler ships with the OS. Python and Pillow are only needed to regenerate the logo.

@@ -1,0 +1,52 @@
+# Builds the macOS app (macos/) on a Mac runner.
+# - Pull requests and pushes that touch macos/: run the tests and build, keep the DMG as a run artifact.
+# - A published GitHub Release: also attach ClaudeMulti-macOS.dmg and SHA256SUMS-macOS.txt to it,
+#   next to ClaudeMulti.exe, so the download links in the README work.
+# The Windows app is not built or changed here.
+name: macOS
+
+on:
+  pull_request:
+    paths: ["macos/**", "assets/logo-512.png", ".github/workflows/macos.yml"]
+  push:
+    branches: [main]
+    paths: ["macos/**", "assets/logo-512.png", ".github/workflows/macos.yml"]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 20
+    permissions:
+      contents: write   # only used by the release upload step
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Tests
+        run: ./macos/test.sh
+
+      - name: Build app and DMG
+        run: ./macos/build.sh
+
+      - name: Keep the DMG with this run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9   # v7.0.2
+        with:
+          name: ClaudeMulti-macOS
+          path: |
+            macos/dist/ClaudeMulti-macOS.dmg
+            macos/dist/SHA256SUMS-macOS.txt
+          if-no-files-found: error
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" macos/dist/ClaudeMulti-macOS.dmg macos/dist/SHA256SUMS-macOS.txt --clobber --repo "$GITHUB_REPOSITORY"
