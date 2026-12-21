@@ -4,6 +4,8 @@
 #   Usage:  ./macos/build.sh            build app + dmg
 #           ./macos/build.sh --install  also copy the app to ~/Applications
 #           ./macos/build.sh --dev      include the test hooks (CLAUDEMULTI_DEV); never release this
+#           VERSION=v1.2.0 ./macos/build.sh   set the app version (a leading "v" is dropped);
+#                                             without it the version in macos/Info.plist is used
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(dirname "$here")"
@@ -13,6 +15,13 @@ tmp="$(mktemp -d)"
 flags=()
 for a in "$@"; do [ "$a" = "--dev" ] && flags+=(-D CLAUDEMULTI_DEV); done
 trap 'rm -rf "$tmp"' EXIT
+
+version="${VERSION:-}"
+version="${version#v}"
+if [ -n "$version" ] && ! [[ "$version" =~ ^[0-9]+(\.[0-9]+){0,2}$ ]]; then
+  echo "VERSION must look like 1.2.0 or v1.2.0 (got: $VERSION)" >&2
+  exit 1
+fi
 
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -27,6 +36,10 @@ lipo -create -output "$app/Contents/MacOS/ClaudeMulti" "$tmp/ClaudeMulti-arm64" 
 
 # 2. Info.plist and icon (made from the same logo as the Windows app).
 cp "$here/Info.plist" "$app/Contents/Info.plist"
+if [ -n "$version" ]; then   # only the built copy changes, never macos/Info.plist
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" \
+    -c "Set :CFBundleVersion $version" "$app/Contents/Info.plist"
+fi
 iconset="$tmp/AppIcon.iconset"
 mkdir -p "$iconset"
 for s in 16 32 128 256 512; do
@@ -48,7 +61,7 @@ ln -s /Applications "$stage/Applications"
 rm -f "$dmg" "$dist/ClaudeMulti-macOS.zip"
 hdiutil create -quiet -volname "ClaudeMulti" -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
 ( cd "$dist" && shasum -a 256 ClaudeMulti-macOS.dmg > SHA256SUMS-macOS.txt )
-echo "Built $app ($(du -sh "$app" | cut -f1)) and $(basename "$dmg") ($(du -h "$dmg" | cut -f1))"
+echo "Built $app $(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$app/Contents/Info.plist") ($(du -sh "$app" | cut -f1)) and $(basename "$dmg") ($(du -h "$dmg" | cut -f1))"
 cat "$dist/SHA256SUMS-macOS.txt"
 
 if [[ " $* " == *" --install "* ]]; then

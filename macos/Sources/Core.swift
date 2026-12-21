@@ -26,7 +26,8 @@ struct AppError: LocalizedError {
 
 enum AppInfo {
     static let name = "ClaudeMulti"
-    static let version = "1.0.0"
+    /// From the app's Info.plist (macos/build.sh sets it from the release tag). "dev" outside an app bundle (tests).
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
     static let repoURL = "https://github.com/Houssem-Ghabarou/ClaudeMulti"
     static let claudeBundleID = "com.anthropic.claudefordesktop"
 
