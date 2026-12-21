@@ -16,6 +16,10 @@
   <a href="https://github.com/Houssem-Ghabarou/ClaudeMulti/releases/latest/download/ClaudeMulti-macOS.dmg"><img src="https://img.shields.io/badge/Download_for-macOS-1D1D1F?style=for-the-badge" alt="Download for macOS"></a>
 </p>
 
+<p align="center">
+  <a href="https://buymeacoffee.com/houssemghaf"><img src="https://img.shields.io/badge/Buy%20me%20a%20coffee-FFDD00?logo=buymeacoffee&logoColor=black" alt="Buy me a coffee"></a>
+</p>
+
 | | Windows | macOS |
 |---|---|---|
 | **File** | `ClaudeMulti.exe` (about 140 KB) | `ClaudeMulti-macOS.dmg` |
