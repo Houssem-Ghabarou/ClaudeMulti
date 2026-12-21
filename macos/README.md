@@ -105,10 +105,12 @@ Needs only the Xcode command-line tools (`xcode-select --install`); no Xcode pro
 ./macos/build.sh --install   # also copies the app to ~/Applications
 ./macos/test.sh              # core tests (in a throw-away home folder)
 ./macos/build.sh --dev       # adds test hooks (CLAUDEMULTI_DEV); for testing only, never release it
+VERSION=v1.2.0 ./macos/build.sh   # sets the app version; without it, the one in macos/Info.plist is used
 ```
 Release: publishing a GitHub Release runs [`.github/workflows/macos.yml`](../.github/workflows/macos.yml)
 on a Mac runner, which tests, builds and attaches `ClaudeMulti-macOS.dmg` and `SHA256SUMS-macOS.txt` to
-it, next to `ClaudeMulti.exe` (no Mac needed). Stable download links:
+it, next to `ClaudeMulti.exe` (no Mac needed). The release tag (for example `v1.2.0`) becomes the app's
+version, so it must be numbers only after the `v`. Stable download links:
 ```
 https://github.com/Houssem-Ghabarou/ClaudeMulti/releases/latest/download/ClaudeMulti-macOS.dmg
 https://github.com/Houssem-Ghabarou/ClaudeMulti/releases/latest/download/ClaudeMulti.exe
